@@ -28,6 +28,7 @@ mod 每轮结束时调用它：
 
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.request
@@ -142,6 +143,20 @@ def api_key():
     return key
 
 
+def tls_context():
+    """握手只用 X25519 交换密钥，不带抗量子的 X25519MLKEM768。
+
+    OpenSSL 3.5 起默认带上它，握手第一个包大到要拆成两个 TCP 包。小冰网关（*.xiaoice.com）
+    2026-11-25 起接不住这种包，握手一直卡到超时。只用 X25519 包就小了，Google 的接口也照样支持。
+    """
+    ctx = ssl.create_default_context()
+    try:
+        ctx.set_ecdh_curve("X25519")
+    except (ValueError, ssl.SSLError):
+        pass  # 老版本的 SSL 库不认这个名字，它们本来也不发抗量子握手
+    return ctx
+
+
 def ask_model(prompt):
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions",
@@ -157,7 +172,7 @@ def ask_model(prompt):
     )
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=240) as resp:
+            with urllib.request.urlopen(req, timeout=240, context=tls_context()) as resp:
                 return json.load(resp)["choices"][0]["message"]["content"].strip()
         except Exception:
             if attempt == 3:
